@@ -1,0 +1,101 @@
+name: Deploy to ECS Fargate
+
+on:
+  push:
+    branches:
+      - main    # Trigger when pushing to main branch
+
+env:
+  AWS_REGION: ap-south-1
+  AWS_ACCOUNT_ID: 403884667137                   # 🔁 change this
+  ECR_REPOSITORY: flask-sample-app                  # 🔁 change if diff
+  ECS_CLUSTER: flask-fargate-cluster                # 🔁 change if diff
+  ECS_SERVICE: flask-fargate-service                # 🔁 change if diff
+
+jobs:
+  build-push-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # -----------------------------
+      # CHECKOUT CODE
+      # -----------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # -----------------------------
+      # AWS CREDENTIALS
+      # -----------------------------
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # -----------------------------
+      # LOGIN TO ECR
+      # -----------------------------
+      - name: Login to Amazon ECR
+        run: |
+          aws ecr get-login-password --region $AWS_REGION \
+          | docker login \
+              --username AWS \
+              --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+
+      # -----------------------------
+      # BUILD STAGE
+      # -----------------------------
+      - name: Build Docker image
+        run: |
+          IMAGE_TAG=${GITHUB_SHA}
+          docker build -t $ECR_REPOSITORY:$IMAGE_TAG .
+
+      # -----------------------------
+      # PUSH STAGE
+      # -----------------------------
+      - name: Push Docker image to ECR
+        run: |
+          IMAGE_TAG=${GITHUB_SHA}
+          ECR_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY
+
+          # Tag image with commit SHA and latest
+          docker tag $ECR_REPOSITORY:$IMAGE_TAG $ECR_URI:$IMAGE_TAG
+          docker tag $ECR_REPOSITORY:$IMAGE_TAG $ECR_URI:latest
+
+          docker push $ECR_URI:$IMAGE_TAG
+          docker push $ECR_URI:latest
+
+      # -----------------------------
+      # DEPLOY STAGE
+      # -----------------------------
+      - name: Deploy to ECS (force new deployment)
+        run: |
+          aws ecs update-service \
+            --cluster $ECS_CLUSTER \
+            --service $ECS_SERVICE \
+            --force-new-deployment
+
+      - name: Wait for ECS service to stabilize
+        run: |
+          aws ecs wait services-stable \
+            --cluster $ECS_CLUSTER \
+            --services $ECS_SERVICE
+
+      # -----------------------------
+      # VERIFY STAGE (SMOKE TEST)
+      # -----------------------------
+      - name: Smoke test via ALB
+        env:
+          APP_URL: ${{ secrets.APP_ALB_URL }}   # e.g. http://your-alb-dns/
+        run: |
+          echo "Hitting \$APP_URL ..."
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$APP_URL")
+
+          echo "HTTP status: $HTTP_CODE"
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "Smoke test failed ❌"
+            exit 1
+          fi
+
+          echo "Smoke test passed ✅"
