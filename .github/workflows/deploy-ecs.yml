@@ -3,14 +3,14 @@ name: Deploy to ECS Fargate
 on:
   push:
     branches:
-      - main    # Trigger when pushing to main branch
+      - main
 
 env:
   AWS_REGION: ap-south-1
-  AWS_ACCOUNT_ID: 403884667137                   # 🔁 change this
-  ECR_REPOSITORY: flask-sample-app                  # 🔁 change if diff
-  ECS_CLUSTER: flask-fargate-cluster                # 🔁 change if diff
-  ECS_SERVICE: flask-fargate-service                # 🔁 change if diff
+  AWS_ACCOUNT_ID: "403884667137"                 # quoted
+  ECR_REPOSITORY: flask-sample-app               # must match your ECR repo name
+  ECS_CLUSTER: flask-fargate-cluster
+  ECS_SERVICE: flask-fargate-service
 
 jobs:
   build-push-deploy:
@@ -22,6 +22,12 @@ jobs:
       # -----------------------------
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # Optional but very helpful
+      - name: Show workspace contents
+        run: |
+          pwd
+          ls -R .
 
       # -----------------------------
       # AWS CREDENTIALS
@@ -74,13 +80,15 @@ jobs:
           aws ecs update-service \
             --cluster $ECS_CLUSTER \
             --service $ECS_SERVICE \
-            --force-new-deployment
+            --force-new-deployment \
+            --region $AWS_REGION
 
       - name: Wait for ECS service to stabilize
         run: |
           aws ecs wait services-stable \
             --cluster $ECS_CLUSTER \
-            --services $ECS_SERVICE
+            --services $ECS_SERVICE \
+            --region $AWS_REGION
 
       # -----------------------------
       # VERIFY STAGE (SMOKE TEST)
@@ -89,7 +97,7 @@ jobs:
         env:
           APP_URL: ${{ secrets.APP_ALB_URL }}   # e.g. http://your-alb-dns/
         run: |
-          echo "Hitting \$APP_URL ..."
+          echo "Hitting $APP_URL ..."
           HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$APP_URL")
 
           echo "HTTP status: $HTTP_CODE"
